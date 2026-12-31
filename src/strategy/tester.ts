@@ -5,6 +5,7 @@ import type { IndicatorHandle, InputValue, ScriptRun, StrategyTrade, Vela } from
 import { registerSidePanel } from '@luxalgo/vela/plugin';
 import { h } from '../app/ui';
 import { parseMeta } from '../pine/scripts';
+import { isOutlinersHandle } from '../outliners/indicators';
 
 const money = (v: number): string => v.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (v: number): string => `${v.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
@@ -101,7 +102,10 @@ export function registerStrategyTester(): void {
             let offRun: (() => void) | null = null;
             let pending = 0;
 
-            const strategies = (): IndicatorHandle[] => (chart ? chart.indicators().filter((i) => i.source && parseMeta(i.source).kind === 'strategy') : []);
+            // Outliners mode: the server-side Outliners backtest also reports trades.
+            const isStrategy = (i: IndicatorHandle): boolean => !!i.source && (isOutlinersHandle(i) ? i.source.endsWith('-backtest') : parseMeta(i.source).kind === 'strategy');
+            const titleOf = (i: IndicatorHandle): string => (isOutlinersHandle(i) ? i.title : parseMeta(i.source!).title);
+            const strategies = (): IndicatorHandle[] => (chart ? chart.indicators().filter(isStrategy) : []);
 
             async function paint(): Promise<void> {
                 const list = strategies();
@@ -112,7 +116,7 @@ export function registerStrategyTester(): void {
                 }
                 if (!selected || !list.some((s) => s.id === selected)) selected = list[0]!.id;
                 const sel = h('select.oc-select', { 'aria-label': 'Estrategia' });
-                for (const s of list) sel.append(h('option', { value: s.id, text: parseMeta(s.source!).title, selected: s.id === selected }));
+                for (const s of list) sel.append(h('option', { value: s.id, text: titleOf(s), selected: s.id === selected }));
                 sel.onchange = () => {
                     selected = sel.value;
                     void paint();
@@ -171,7 +175,7 @@ export function registerStrategyTester(): void {
                     );
                 });
                 content.append(h('h4.oc-sub', { text: `Operaciones (${trades.length})` }), h('div.oc-table-wrap', {}, table));
-                content.append(h('p.oc-muted', { text: 'Resultados calculados por el motor de estrategias de PineTS sobre las velas cargadas en el gráfico. Un backtest no garantiza resultados futuros.' }));
+                content.append(h('p.oc-muted', { text: isOutlinersHandle(handle) ? 'Resultados calculados en los servidores de Outliners con toda la historia diaria de la moneda (velas cerradas). Un backtest no garantiza resultados futuros.' : 'Resultados calculados por el motor de estrategias de PineTS sobre las velas cargadas en el gráfico. Un backtest no garantiza resultados futuros.' }));
             }
 
             const schedule = (): void => {

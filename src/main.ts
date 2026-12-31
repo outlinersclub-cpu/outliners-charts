@@ -32,6 +32,8 @@ import { onRestoreNotice, registerScriptPersistence } from './pine/scripts';
 import { registerReplay } from './replay/replay';
 import { registerStrategyTester } from './strategy/tester';
 import { registerWatchlistPanel } from './watchlist/panel';
+import { CLOUD } from './cloud/config';
+import { applyDeepLink, createOutlinersEngine, registerOutlinersPersistence } from './outliners/indicators';
 import '@fontsource-variable/montserrat'; // brandbook typeface, bundled locally (OFL-1.1)
 import './styles/app.css';
 
@@ -42,6 +44,7 @@ registerAppIcons();
 registerThemes();
 registerThemeActions();
 registerScriptPersistence();
+registerOutlinersPersistence();
 registerIndicatorPicker();
 registerEditor();
 registerLibraryPanel();
@@ -88,6 +91,8 @@ const ws = new VelaWorkspace('#app', {
     engines: {
         pine: () => new PineWorkerEngine({ props: 'strategy', createWorker: () => createSandboxedWorker('pine') }),
         'pinets-js': () => new PineWorkerEngine({ props: 'strategy', createWorker: () => createSandboxedWorker('pinets-js') }),
+        // Outliners mode: the «Outliners» indicators, computed on Outliners' servers (src/outliners).
+        ...(CLOUD ? { outliners: createOutlinersEngine } : {}),
     },
     defaultLanguage: 'pine',
     timeframes: ['1', '3', '5', '15', '30', '60', '120', '240', '360', '480', '720', 'D', '3D', 'W', 'M'],
@@ -102,6 +107,9 @@ setWorkspace(ws);
 onRestoreNotice((msg) => ws.toast(msg, 'info', 6000));
 if (bootNotice) ws.toast(bootNotice.message, bootNotice.kind, 6000);
 
-void ws.chart.ready().then(() => document.getElementById('oc-splash')?.remove());
+void ws.chart.ready().then(() => {
+    document.getElementById('oc-splash')?.remove();
+    void applyDeepLink({ chart: ws.chart });
+});
 
 (window as unknown as { __ws: VelaWorkspace }).__ws = ws;

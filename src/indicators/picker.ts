@@ -10,10 +10,13 @@ import { editor } from '../pine/editor';
 import * as lib from '../pine/library';
 import { addLibraryScript } from '../pine/library-panel';
 import { LANGUAGE_LABEL, parseMeta } from '../pine/scripts';
+import { CLOUD } from '../cloud/config';
+import { addOutliners, isOutlinersHandle, outlinersCatalog } from '../outliners/indicators';
 
 type Entry =
     | { key: string; kind: 'native'; type: string; title: string; category: string; words: string; inputs?: Record<string, InputValue> }
-    | { key: string; kind: 'script'; id: string; title: string; category: string; words: string; example: boolean };
+    | { key: string; kind: 'script'; id: string; title: string; category: string; words: string; example: boolean }
+    | { key: string; kind: 'outliners'; id: string; title: string; category: string; words: string; description: string; locked: boolean; unlockLabel: string };
 
 const CATEGORY_OF: Record<string, string> = {};
 const put = (cat: string, types: string[]): void => types.forEach((t) => (CATEGORY_OF[t] = cat));
@@ -48,7 +51,7 @@ const ALIASES: Array<{ key: string; type: string; title: string; category: strin
     { key: 'a:DMI', type: 'average-directional-index', title: 'DMI · Índice de movimiento direccional (+DI/−DI/ADX)', category: 'Tendencia', words: 'DMI directional movement +DI -DI ADX' },
 ];
 
-const CATEGORIES = ['Favoritos', 'Todos', 'Medias móviles', 'Tendencia', 'Momentum', 'Volatilidad', 'Bandas y canales', 'Volumen', 'Otros', 'Mis indicadores', 'Ejemplos', 'En el gráfico'];
+const CATEGORIES = ['Favoritos', 'Todos', ...(CLOUD ? ['Outliners'] : []), 'Medias móviles', 'Tendencia', 'Momentum', 'Volatilidad', 'Bandas y canales', 'Volumen', 'Otros', 'Mis indicadores', 'Ejemplos', 'En el gráfico'];
 
 const favorites = (): Set<string> => new Set(load<string[]>('indicatorFavorites', ['n:rsi', 'n:macd', 'n:ema', 'n:bollinger-bands', 'n:volume', 'n:vwap']));
 
@@ -65,6 +68,14 @@ async function entries(ctx: WidgetContext): Promise<Entry[]> {
         words: `${n.title} ${n.type.replace(/-/g, ' ')} ${ACRONYMS[n.type] ?? ''}`.toLowerCase(),
     }));
     for (const a of ALIASES) out.push({ ...a, kind: 'native', words: `${a.title} ${a.words}`.toLowerCase() });
+    // Outliners mode: the «Outliners» indicators (computed on the server; no code here).
+    try {
+        for (const o of await outlinersCatalog(true)) {
+            out.push({ key: `o:${o.id}`, kind: 'outliners', id: o.id, title: o.name, category: 'Outliners', description: o.description, locked: o.locked, unlockLabel: o.unlockLabel, words: `${o.name} ${o.description} outliners`.toLowerCase() });
+        }
+    } catch {
+        /* sin sesión o sin conexión: la categoría queda vacía */
+    }
     for (const s of lib.scripts()) {
         out.push({ key: `s:${s.id}`, kind: 'script', id: s.id, title: s.name, category: s.category, example: !!s.exampleKey, words: `${s.name} ${s.description} ${s.category} ${LANGUAGE_LABEL[s.language]}`.toLowerCase() });
     }
@@ -112,6 +123,8 @@ export async function openIndicatorPicker(ctx: WidgetContext): Promise<void> {
                 return e.kind === 'script' && !e.example;
             case 'Ejemplos':
                 return e.kind === 'script' && e.example;
+            case 'Outliners':
+                return e.kind === 'outliners';
             default:
                 return e.kind === 'native' && e.category === category;
         }
@@ -121,18 +134,19 @@ export async function openIndicatorPicker(ctx: WidgetContext): Promise<void> {
         const handles = ctx.chart.indicators();
         if (!handles.length) list.append(h('div.oc-empty', { text: 'No hay indicadores en el gráfico.' }));
         for (const ind of handles) {
-            const title = ind.source ? parseMeta(ind.source).title : ind.title;
+            const outliners = isOutlinersHandle(ind);
+            const title = ind.source && !outliners ? parseMeta(ind.source).title : ind.title;
             const row = h(
                 'div.oc-picker-row.oc-static',
                 {},
                 h('span.oc-picker-title', { text: title }),
-                h('span.oc-muted', { text: ind.nativeType ? 'integrado' : LANGUAGE_LABEL[(ind.language as 'pine') ?? 'pine'] ?? ind.language ?? '' }),
+                h('span.oc-muted', { text: outliners ? 'Outliners' : ind.nativeType ? 'integrado' : LANGUAGE_LABEL[(ind.language as 'pine') ?? 'pine'] ?? ind.language ?? '' }),
                 btn(ind.visible ? 'Ocultar' : 'Mostrar', { icon: ind.visible ? 'oc-eye' : 'oc-eye-off', onClick: () => {
                     ind.setVisible(!ind.visible);
                     ctx.stateChanged();
                     paint();
                 } }),
-                ind.source ? btn('Editar código', { icon: 'oc-code', onClick: () => {
+                ind.source && !outliners ? btn('Editar código', { icon: 'oc-code', onClick: () => {
                     void editor()?.openIndicator(ind);
                     dlg.hide();
                 } }) : null,
@@ -167,15 +181,26 @@ export async function openIndicatorPicker(ctx: WidgetContext): Promise<void> {
             };
             const row = h(
                 'div.oc-picker-row',
-                { role: 'button', tabindex: 0, 'data-testid': 'picker-row', 'data-key': e.key, title: 'Agregar al gráfico' },
+                { role: 'button', tabindex: 0, 'data-testid': 'picker-row', 'data-key': e.key, title: e.kind === 'outliners' ? e.description : 'Agregar al gráfico' },
                 star,
                 h('span.oc-picker-title', { text: e.title }),
-                h('span.oc-muted', { text: e.kind === 'native' ? e.category : `${e.example ? 'Ejemplo' : 'Mi indicador'} · ${e.category}` }),
+                h('span.oc-muted', {
+                    text:
+                        e.kind === 'native'
+                            ? e.category
+                            : e.kind === 'outliners'
+                              ? e.locked
+                                  ? `Bloqueado · ${e.unlockLabel} de volumen en Markets`
+                                  : 'Outliners · diario · BTC, ETH, SOL, BNB'
+                              : `${e.example ? 'Ejemplo' : 'Mi indicador'} · ${e.category}`,
+                }),
             );
             const add = async (): Promise<void> => {
                 if (e.kind === 'native') {
                     ctx.addNativeIndicator(e.type, { inputs: e.inputs, presetDefault: true });
                     ctx.toast(`Agregado: ${e.title}`, 'success');
+                } else if (e.kind === 'outliners') {
+                    if (await addOutliners(ctx.chart, e.id)) ctx.stateChanged();
                 } else {
                     await addLibraryScript(ctx, e.id);
                 }
