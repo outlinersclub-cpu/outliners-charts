@@ -189,12 +189,15 @@ export async function openIndicatorPicker(ctx: WidgetContext): Promise<void> {
                         e.kind === 'native'
                             ? e.category
                             : e.kind === 'outliners'
-                              ? e.locked
-                                  ? `Bloqueado · ${e.unlockLabel} de volumen en Markets`
-                                  : 'Outliners · diario · BTC, ETH, SOL, BNB'
+                              ? `${e.unlockLabel} de volumen en Markets`
                               : `${e.example ? 'Ejemplo' : 'Mi indicador'} · ${e.category}`,
                 }),
+                // Outliners: cada uno se desbloquea con volumen en Markets (la misma escalera que la sección Indicadores).
+                e.kind === 'outliners'
+                    ? h(e.locked ? 'span.oc-ol-badge.oc-ol-locked' : 'span.oc-ol-badge', { text: e.locked ? '🔒 Bloqueado' : '✓ Desbloqueado' })
+                    : null,
             );
+            if (e.kind === 'outliners' && e.locked) row.classList.add('oc-ol-row-locked');
             const add = async (): Promise<void> => {
                 if (e.kind === 'native') {
                     ctx.addNativeIndicator(e.type, { inputs: e.inputs, presetDefault: true });
